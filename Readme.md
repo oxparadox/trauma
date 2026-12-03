@@ -127,3 +127,24 @@ docker run --rm -p 8080:8080 chatbot-bert:local
 Response includes `intent_name`, `taxonomy` (`l1` strategy, `l2` topic), `ranked_responses` (each with `source`, `synthetic`, `domain`), `chosen_response_id`, `core_query`, `selection_score`, `low_confidence`.
 
 See `openapi.yaml`.
+
+
+## Dialogue-history experiment
+
+The research branch adds a context-aware next-turn strategy experiment. It builds one example per dialogue turn and predicts the current response strategy from the current user message plus strictly earlier user/assistant pairs.
+
+```bash
+python scripts/datasets/build_context_examples.py
+python scripts/datasets/train_context_bert.py --field current_text
+python scripts/datasets/train_context_bert.py --field history_1
+python scripts/datasets/train_context_bert.py --field history_3
+python scripts/datasets/train_context_bert.py --field history_all
+```
+
+Each run uses the same dialogue-level train/validation/test assignments. Compare macro-F1, weighted-F1, Recall@k and MRR in each model's `context_eval.json`; inspect `test_with_history` and `test_by_source` alongside overall scores. Run seeds beyond the default before interpreting small differences.
+
+The builder excludes rows marked `extra.placeholder=true`. This removes schema-debug templates. TIDE/TVT source rows remain marked synthetic and are reported separately from Amod. Amod/CounselChat consists of independent question/answer pairs, so it contributes single-turn controls rather than longitudinal history. TVT stage files are separate stage records, not one reconstructed dialogue; the builder does not concatenate them into a fabricated sequence.
+
+This experiment tests whether preceding turns help predict the response-strategy labels already present in the corpus. It does not establish clinical state tracking or therapeutic effectiveness. The current labels are heuristic response labels, and TIDE/TVT are synthetic. A claim about strategy adaptation in human interaction requires an independently annotated, genuinely multi-turn human dialogue set, with dialogue-level splits and annotator agreement.
+
+Context serialization uses prior `gold_response` values only for earlier turns. The current response is never included in model input. The training tokenizer truncates from the left so the current user turn remains visible.
