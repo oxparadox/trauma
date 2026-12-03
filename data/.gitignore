@@ -1,0 +1,6 @@
+# Generated catalogs and downloaded HF snapshots
+raw/
+processed/*.jsonl
+processed/*.json
+!processed/.gitkeep
+

@@ -1,0 +1,392 @@
+components:
+  schemas:
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          title: Detail
+          type: array
+      title: HTTPValidationError
+      type: object
+
+    InternalServerError:
+      properties:
+        error:
+          title: Error
+          type: string
+        message:
+          title: Message
+          type: string
+      required:
+      - error
+      - message
+      title: InternalServerError
+      type: object
+
+    OpenAIAPIError:
+      properties:
+        error:
+          title: Error
+          type: string
+          example: OpenAIAPIError
+        message:
+          title: Message
+          type: string
+          example: Превышен лимит запросов к OpenAI
+      required:
+      - error
+      - message
+      title: OpenAIAPIError
+      type: object
+
+    OpenAIResponseError:
+      properties:
+        error:
+          title: Error
+          type: string
+          example: OpenAIResponseError
+        message:
+          title: Message
+          type: string
+          example: Некорректный JSON-ответ от OpenAI
+      required:
+      - error
+      - message
+      title: OpenAIResponseError
+      type: object
+
+    OpenAITimeoutError:
+      properties:
+        error:
+          title: Error
+          type: string
+          example: OpenAITimeoutError
+        message:
+          title: Message
+          type: string
+          example: OpenAI не ответил вовремя
+      required:
+      - error
+      - message
+      title: OpenAITimeoutError
+      type: object
+
+    RequestModel:
+      properties:
+        text:
+          title: Text
+          type: string
+      required:
+      - text
+      title: RequestModel
+      type: object
+
+    ResponseModel:
+      properties:
+        intent_name:
+          title: Intent Name
+          type: string
+        total_duration_seconds:
+          title: Total Duration Seconds
+          type: number
+          format: float
+          description: Full request duration.
+        low_confidence:
+          title: Low Confidence
+          type: boolean
+          default: false
+          description: Operational flag. True if selection_score is below SELECTION_LOW_THRESHOLD (default 6).
+        core_query:
+          title: Core Query
+          type: string
+          nullable: true
+          description: Reranker's extracted "core" of the user request (1-2 sentences). For debugging and metrics.
+        selection_score:
+          title: Selection Score
+          type: number
+          format: float
+          nullable: true
+          description: Reranker self-score for the chosen intent, 0-10. Not a calibrated probability.
+        classification_source:
+          title: Classification Source
+          type: string
+          nullable: true
+          description: Cascade layer (llm, taxonomy, threshold).
+        taxonomy:
+          title: Taxonomy
+          nullable: true
+          description: Taxonomy path with KB article_ids for L1/L2/L3.
+          allOf:
+          - $ref: '#/components/schemas/TaxonomyInfo'
+        articles:
+          title: Articles
+          type: array
+          nullable: true
+          description: Unused; kept for schema compatibility.
+          items:
+            $ref: '#/components/schemas/ArticleInfoModel'
+        ranked_responses:
+          title: Ranked Responses
+          type: array
+          nullable: true
+          description: Retrieved therapist replies. Each item has source, synthetic, and domain.
+          items:
+            $ref: '#/components/schemas/RankedResponseModel'
+        chosen_response_id:
+          title: Chosen Response Id
+          type: string
+          nullable: true
+      required:
+      - intent_name
+      title: ResponseModel
+      type: object
+
+    RankedResponseModel:
+      type: object
+      title: RankedResponseModel
+      required:
+      - id
+      - text
+      - source
+      - synthetic
+      - intent_name
+      - domain
+      properties:
+        id:
+          type: string
+        text:
+          type: string
+        source:
+          type: string
+          description: Amod, TIDE, or TVT
+        synthetic:
+          type: boolean
+          description: false for Amod (human/public reference); true for TIDE/TVT
+        intent_name:
+          type: string
+        domain:
+          type: string
+          description: general (Amod) or trauma (TIDE/TVT)
+        score:
+          type: number
+          nullable: true
+        therapy_stage:
+          type: string
+          nullable: true
+
+    TaxonomyInfo:
+      type: object
+      title: TaxonomyInfo
+      required:
+      - l1
+      - l2
+      properties:
+        l1:
+          type: string
+        l2:
+          type: string
+        l3:
+          type: string
+          nullable: true
+        article_ids:
+          type: array
+          items:
+            type: integer
+          default: []
+
+    ArticleInfoModel:
+      type: object
+      title: ArticleInfoModel
+      required:
+      - title
+      - breadcrumbs
+      properties:
+        title:
+          type: string
+        breadcrumbs:
+          type: string
+
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          title: Location
+          type: array
+        msg:
+          title: Message
+          type: string
+        type:
+          title: Error Type
+          type: string
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+      type: object
+
+info:
+  title: chatbot-llm
+  description: |
+    Counseling playground: BERT top-k intents →
+    therapist-response retrieval → LLM reranker (intent + reply).
+    Public HF corpora only (Amod, TIDE, Thousand Voices of Trauma).
+
+    Startup requires OPENAI_API_KEY, OPENAI_MODEL, BERT_SERVICE_URL.
+    Reranker uses OPENAI_MODEL; optional REASONING_EFFORT for reasoning models.
+
+    If BERT returns no candidates, response intent_name is noMatch.
+  version: 0.1.0
+openapi: 3.1.0
+
+paths:
+  /:
+    get:
+      operationId: root__get
+      summary: Liveness (same readiness gate as /ready)
+      responses:
+        '200':
+          description: Application ready
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+        '503':
+          description: Not ready
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: not ready
+
+  /ready:
+    get:
+      operationId: ready_ready_get
+      summary: Readiness for Kubernetes
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ready
+        '503':
+          description: Not ready
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: not ready
+
+  /health:
+    get:
+      operationId: health_health_get
+      summary: Alias for /ready
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ready
+        '503':
+          description: Not ready
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: not ready
+
+  /metrics:
+    get:
+      operationId: metrics_metrics_get
+      summary: Prometheus metrics
+      responses:
+        '200':
+          description: Prometheus text exposition format
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /classify:
+    post:
+      operationId: classify_classify_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestModel'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseModel'
+          description: Successful Response
+
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenAIAPIError'
+          description: Bad request (e.g. text too long)
+
+        '503':
+          description: Too many in-flight classify requests
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenAIResponseError'
+          description: OpenAI Response Error
+
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenAITimeoutError'
+          description: OpenAI Timeout Error
+
+      summary: Classify

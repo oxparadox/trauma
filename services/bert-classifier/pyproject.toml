@@ -1,0 +1,23 @@
+[tool.poetry]
+name = "bert_classifier"
+version = "0.1.0"
+description = "BERT intent classifier service for counseling/trauma playground"
+authors = ["name <email>"]
+
+[tool.poetry.dependencies]
+python = "~3.12"
+fastapi = "^0.110.0"
+uvicorn = "^0.27.1"
+prometheus-client = "^0.21.1"
+transformers = "^4.48.0"
+torch = { version = ">=2.5.0,<3", source = "pytorch-cpu" }
+pydantic = "^2.10.0"
+
+[[tool.poetry.source]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+priority = "explicit"
+
+[[tool.poetry.source]]
+name = "PyPI"
+priority = "primary"

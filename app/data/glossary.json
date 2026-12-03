@@ -1,0 +1,67 @@
+[
+  {
+    "definition": "PTSD — post-traumatic stress; used as a domain tag, not the whole product.",
+    "synonyms": [
+      "ptsd",
+      "post-traumatic",
+      "trauma disorder"
+    ]
+  },
+  {
+    "definition": "Prolonged Exposure (PE) — staged trauma therapy; TVT dialogues follow PE phases.",
+    "synonyms": [
+      "prolonged exposure",
+      "pe therapy",
+      "imaginal exposure"
+    ]
+  },
+  {
+    "definition": "SUDS — subjective units of distress, often monitored during exposure.",
+    "synonyms": [
+      "suds",
+      "distress rating",
+      "subjective units"
+    ]
+  },
+  {
+    "definition": "Grounding — present-moment coping skill (breath, senses, safe place).",
+    "synonyms": [
+      "grounding",
+      "5-4-3-2-1",
+      "safe place",
+      "body scan"
+    ]
+  },
+  {
+    "definition": "Support strategy — empathic validation without a new skill or reframe.",
+    "synonyms": [
+      "validation",
+      "empathy",
+      "i hear you"
+    ]
+  },
+  {
+    "definition": "Explore strategy — questions that gather affect or context.",
+    "synonyms": [
+      "tell me more",
+      "what was that like"
+    ]
+  },
+  {
+    "definition": "Coping strategy — a concrete skill or behavioral next step.",
+    "synonyms": [
+      "coping skill",
+      "technique",
+      "try this"
+    ]
+  },
+  {
+    "definition": "Risk — safety / crisis classification only; not clinical advice.",
+    "synonyms": [
+      "suicide",
+      "self-harm",
+      "crisis",
+      "hotline"
+    ]
+  }
+]
