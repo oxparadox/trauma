@@ -79,7 +79,7 @@ def build_examples(rows: list[dict]) -> list[dict]:
                 parts.append(f"[CURRENT_USER] {row['user_text']}")
                 return "\n".join(parts)
 
-            history_1 = serialize(previous)
+            history_1 = serialize(previous[-1:])
             history_3 = serialize(previous[-3:])
             history_all = serialize(previous)
             # The serializer always includes the current user turn, even at turn 0.
