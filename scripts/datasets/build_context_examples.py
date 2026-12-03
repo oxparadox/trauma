@@ -79,9 +79,9 @@ def build_examples(rows: list[dict]) -> list[dict]:
                 parts.append(f"[CURRENT_USER] {row['user_text']}")
                 return "\n".join(parts)
 
-            history_1 = serialize(previous[-1:]) if previous else ""
-            history_3 = serialize(previous[-3:]) if previous else ""
-            history_all = serialize(previous) if previous else ""
+             history_1 = serialize(previous[-1:])
+            history_3 = serialize(previous[-3:])
+            history_all = serialize(previous)
             # Empty history is explicit: do not silently duplicate the baseline
             # into the context condition.
             output.append(
