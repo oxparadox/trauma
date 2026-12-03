@@ -52,6 +52,10 @@ def validate_dialogue_splits(rows: list[dict]) -> None:
 
 def build_examples(rows: list[dict]) -> list[dict]:
     validate_dialogue_splits(rows)
+    rows = [
+        row for row in rows
+        if not row.get("extra", {}).get("placeholder", False)
+    ]
     grouped: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
         grouped[row["dialogue_id"]].append(row)
@@ -61,8 +65,6 @@ def build_examples(rows: list[dict]) -> list[dict]:
         ordered = sorted(dialogue, key=lambda row: (int(row["turn_id"]), row["_line"]))
         seen_turns: set[int] = set()
         for index, row in enumerate(ordered):
-            if row.get("extra", {}).get("placeholder", False):
-                continue
             turn_id = int(row["turn_id"])
             if turn_id in seen_turns:
                 raise ValueError(
