@@ -2,8 +2,7 @@
 
 Each row predicts the strategy of the response to the current user message.
 Only earlier user/assistant pairs and the current user message enter model input.
-The current gold_response is used only to retain the target label already assigned
-by the dataset pipeline; it is never serialized into an input field.
+The current gold_response is never serialized into the model input.
 """
 from __future__ import annotations
 
@@ -102,7 +101,6 @@ def build_examples(rows: list[dict]) -> list[dict]:
                     "label": row["labels"][0] + "_" + row["labels"][1]
                     if len(row.get("labels", [])) >= 2
                     else (row.get("labels") or ["support_general"])[0],
-                    "target_response": row["gold_response"],
                 }
             )
     return sorted(output, key=lambda item: (item["split"], item["dialogue_id"], item["turn_id"]))
