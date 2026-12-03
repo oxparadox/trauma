@@ -57,13 +57,11 @@ def build_examples(rows: list[dict]) -> list[dict]:
         grouped[row["dialogue_id"]].append(row)
 
     output: list[dict] = []
-    skipped_placeholders = 0
     for dialogue_id, dialogue in grouped.items():
         ordered = sorted(dialogue, key=lambda row: (int(row["turn_id"]), row["_line"]))
         seen_turns: set[int] = set()
         for index, row in enumerate(ordered):
             if row.get("extra", {}).get("placeholder", False):
-                skipped_placeholders += 1
                 continue
             turn_id = int(row["turn_id"])
             if turn_id in seen_turns:
