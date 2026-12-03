@@ -62,7 +62,7 @@ def build_examples(rows: list[dict]) -> list[dict]:
 
     output: list[dict] = []
     for dialogue_id, dialogue in grouped.items():
-        ordered = sorted(dialogue, key=lambda row: (int(row["turn_id"]), row["_line"]))
+        ordered = sorted(dialogue, key=lambda row: int(row["turn_id"]))
         seen_turns: set[int] = set()
         for index, row in enumerate(ordered):
             turn_id = int(row["turn_id"])
