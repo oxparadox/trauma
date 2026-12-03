@@ -61,6 +61,18 @@ class IntentResponse(BaseModel):
 
 
 @dataclass
+class ClassifyOptions:
+    """Ablation knobs. API serving uses defaults (BERT + BM25 + LLM + catalog supplement)."""
+
+    use_bert: bool = True
+    use_bm25: bool = True
+    use_llm: bool = True
+    supplement_non_bert_intents: bool = True
+    top_k_intents: Optional[int] = None
+    top_k_responses: Optional[int] = None
+
+
+@dataclass
 class ClassifyResult:
     intent_name: str
     core_query: Optional[str] = None
@@ -68,6 +80,8 @@ class ClassifyResult:
     chosen_intent_in_candidate_list: Optional[bool] = None
     low_confidence: bool = False
     classification_source: Optional[str] = None
+    no_match_reason: Optional[str] = None
+    response_selection_source: Optional[str] = None
     taxonomy: Optional[TaxonomyInfo] = None
     articles: Optional[list] = None
     ranked_responses: Optional[list[RankedResponseModel]] = None
@@ -258,6 +272,7 @@ def _to_ranked(record: ResponseRecord, score: float) -> RankedResponseModel:
         intent_name=record.intent_name,
         domain=record.domain,
         score=round(score, 4),
+        retrieval_match=score > 0,
         therapy_stage=record.therapy_stage,
     )
 
@@ -335,7 +350,11 @@ def _append_intents(
     return rerank_candidates
 
 
-def _classify_intents_bert(text: str) -> list[IntentModel] | None:
+def _classify_intents_bert(
+    text: str,
+    *,
+    top_k: Optional[int] = None,
+) -> list[IntentModel] | None:
     if not bert_client.is_configured:
         return None
 
@@ -358,7 +377,8 @@ def _classify_intents_bert(text: str) -> list[IntentModel] | None:
             continue
         seen.add(pred.intent_name)
         candidates.append(intent)
-        if len(candidates) >= config.TOP_K_INTENTS:
+        limit = top_k if top_k is not None else config.TOP_K_INTENTS
+        if len(candidates) >= limit:
             break
 
     if not candidates:
@@ -377,17 +397,37 @@ def _taxonomy_for_intent(intent_name: str) -> TaxonomyInfo | None:
 def _response_candidates(
     text: str,
     intent_candidates: list[IntentModel],
+    *,
+    use_bm25: bool = True,
+    top_k_responses: Optional[int] = None,
 ) -> list[RankedResponseModel]:
     index = load_response_index()
+    k = top_k_responses if top_k_responses is not None else config.TOP_K_RESPONSES
     collected: dict[str, RankedResponseModel] = {}
     for intent in intent_candidates:
         l1, _ = _split_intent(intent.name)
-        for record, score in index.retrieve(
-            text,
-            intent_name=intent.name,
-            l1=l1,
-            top_k=config.TOP_K_RESPONSES,
-        ):
+        if use_bm25:
+            scored = index.retrieve(
+                text,
+                intent_name=intent.name,
+                l1=l1,
+                top_k=k,
+            )
+        else:
+            scored = [
+                (record, 0.0)
+                for record in index.records.values()
+                if record.intent_name == intent.name
+            ][:k]
+            if len(scored) < k:
+                extra = [
+                    (record, 0.0)
+                    for record in index.records.values()
+                    if record.l1 == l1
+                    and record.id not in {item[0].id for item in scored}
+                ]
+                scored.extend(extra[: k - len(scored)])
+        for record, score in scored:
             if record.id not in collected:
                 collected[record.id] = _to_ranked(record, score)
     ranked = sorted(
@@ -395,26 +435,71 @@ def _response_candidates(
         key=lambda item: item.score or 0,
         reverse=True,
     )
-    return ranked[: max(config.TOP_K_RESPONSES, 8)]
+    return ranked[: max(k, 8)]
 
 
-def classify(text: str) -> ClassifyResult:
-    bert_candidates = _classify_intents_bert(text)
+def classify(
+    text: str,
+    options: Optional[ClassifyOptions] = None,
+) -> ClassifyResult:
+    options = options or ClassifyOptions()
+    top_k_intents = options.top_k_intents or config.TOP_K_INTENTS
+    top_k_responses = options.top_k_responses or config.TOP_K_RESPONSES
 
-    if bert_candidates is None:
+    bert_candidates: list[IntentModel] | None = None
+    if options.use_bert:
+        bert_candidates = _classify_intents_bert(text, top_k=top_k_intents)
+
+    if options.use_bert and bert_candidates is None:
         logger.info("BERT unavailable or returned no candidates")
         nomatch_total.labels(source="threshold").inc()
         classification_source_total.labels(source="threshold").inc()
         return ClassifyResult(
             intent_name="noMatch",
             classification_source="threshold",
+            no_match_reason="bert_unavailable_or_empty",
+            response_selection_source="none",
         )
 
-    rerank_candidates = _append_intents(
-        list(bert_candidates[: config.TOP_K_INTENTS]),
-        _bert_rerank_intents,
+    if bert_candidates:
+        rerank_candidates = list(bert_candidates[:top_k_intents])
+    else:
+        rerank_candidates = list(loaded_intents)
+
+    if options.supplement_non_bert_intents:
+        rerank_candidates = _append_intents(
+            rerank_candidates,
+            _bert_rerank_intents,
+        )
+    response_candidates = _response_candidates(
+        text,
+        rerank_candidates,
+        use_bm25=options.use_bm25,
+        top_k_responses=top_k_responses,
     )
-    response_candidates = _response_candidates(text, rerank_candidates)
+
+    if not options.use_llm:
+        intent = rerank_candidates[0] if rerank_candidates else None
+        if intent is None:
+            nomatch_total.labels(source="threshold").inc()
+            classification_source_total.labels(source="threshold").inc()
+            return ClassifyResult(
+                intent_name="noMatch",
+                classification_source="threshold",
+                no_match_reason="empty_intent_candidates",
+                ranked_responses=response_candidates,
+                response_selection_source="none",
+            )
+        classification_source_total.labels(source="bert").inc()
+        return ClassifyResult(
+            intent_name=intent.name,
+            classification_source="bert",
+            taxonomy=_taxonomy_for_intent(intent.name),
+            ranked_responses=response_candidates,
+            chosen_response_id=None,
+            response_selection_source="none",
+            extra={"ablation": "no_llm"},
+        )
 
     t1 = _time.monotonic()
     rerank_result = _rerank(text, rerank_candidates, response_candidates)
@@ -424,6 +509,9 @@ def classify(text: str) -> ClassifyResult:
     low_conf = rerank_result.selection_score < config.SELECTION_LOW_THRESHOLD
     if low_conf:
         low_confidence_total.inc()
+
+    chosen_id = rerank_result.chosen_response_id
+    response_source = "reranker" if chosen_id is not None else "none"
 
     if intent_name == "noMatch":
         nomatch_total.labels(source="reranker").inc()
@@ -435,15 +523,13 @@ def classify(text: str) -> ClassifyResult:
             chosen_intent_in_candidate_list=rerank_result.chosen_intent_in_candidate_list,
             low_confidence=low_conf,
             classification_source="reranker",
+            no_match_reason="reranker",
+            response_selection_source=response_source,
             ranked_responses=response_candidates,
-            chosen_response_id=rerank_result.chosen_response_id,
+            chosen_response_id=chosen_id,
         )
 
     classification_source_total.labels(source="llm").inc()
-    chosen_id = rerank_result.chosen_response_id
-    if chosen_id is None and response_candidates:
-        chosen_id = response_candidates[0].id
-
     return ClassifyResult(
         intent_name=intent_name,
         core_query=rerank_result.core_query,
@@ -451,6 +537,7 @@ def classify(text: str) -> ClassifyResult:
         chosen_intent_in_candidate_list=rerank_result.chosen_intent_in_candidate_list,
         low_confidence=low_conf,
         classification_source="llm",
+        response_selection_source=response_source,
         taxonomy=_taxonomy_for_intent(intent_name),
         ranked_responses=response_candidates,
         chosen_response_id=chosen_id,

@@ -5,9 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.datasets.metrics import classification_summary
 
 
 def main() -> None:
@@ -27,6 +32,7 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--max-length", type=int, default=128)
     parser.add_argument("--seed", type=int, default=13)
+    parser.add_argument("--learning-rate", type=float, default=5e-5)
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -60,13 +66,22 @@ def main() -> None:
         ]
 
     train_rows = to_split("train")
-    val_rows = to_split("val") or train_rows[: max(1, len(train_rows) // 10)]
-    dataset = DatasetDict(
-        {
-            "train": Dataset.from_list(train_rows),
-            "validation": Dataset.from_list(val_rows),
-        }
-    )
+    val_from_split = to_split("val")
+    val_is_train_prefix = not bool(val_from_split)
+    val_rows = val_from_split or train_rows[: max(1, len(train_rows) // 10)]
+    test_rows = to_split("test")
+    splits = {
+        "train": Dataset.from_list(train_rows),
+        "validation": Dataset.from_list(val_rows),
+    }
+    if test_rows:
+        splits["test"] = Dataset.from_list(test_rows)
+    dataset = DatasetDict(splits)
+    if val_is_train_prefix:
+        logging.warning(
+            "No val split in labels; using first 10%% of train. "
+            "These numbers are not an independent generalization estimate."
+        )
 
     tokenizer = AutoTokenizer.from_pretrained(args.base_model)
 
@@ -99,17 +114,39 @@ def main() -> None:
         logging_steps=50,
         seed=args.seed,
         report_to=[],
-        learning_rate=5e-5,
+        learning_rate=args.learning_rate,
     )
     try:
         training_args = TrainingArguments(eval_strategy="epoch", **ta_kwargs)
     except TypeError:
         training_args = TrainingArguments(evaluation_strategy="epoch", **ta_kwargs)
+    def compute_metrics(eval_pred) -> dict:
+        logits, gold_ids = eval_pred
+        import numpy as np
+
+        gold_ids = np.asarray(gold_ids)
+        logits = np.asarray(logits)
+        pred_ids = logits.argmax(axis=-1)
+        order = np.argsort(-logits, axis=-1)
+        y_true = [id2label[int(i)] for i in gold_ids]
+        y_pred = [id2label[int(i)] for i in pred_ids]
+        ranked = [[id2label[int(i)] for i in row] for row in order]
+        summary = classification_summary(y_true, y_pred, ranked)
+        metrics = {
+            "accuracy": summary["accuracy"],
+            "macro_f1": summary["macro_f1"],
+            "weighted_f1": summary["weighted_f1"],
+            "mrr": summary["mrr"],
+        }
+        metrics.update(summary["recall_at_k"])
+        return metrics
+
     trainer_kwargs = dict(
         model=model,
         args=training_args,
         train_dataset=tokenized["train"],
         eval_dataset=tokenized["validation"],
+        compute_metrics=compute_metrics,
     )
     try:
         trainer = Trainer(processing_class=tokenizer, **trainer_kwargs)
@@ -119,14 +156,51 @@ def main() -> None:
     trainer.save_model(str(args.output_dir))
     tokenizer.save_pretrained(str(args.output_dir))
 
+    def eval_split(name: str) -> dict | None:
+        if name not in tokenized:
+            return None
+        metrics = trainer.evaluate(tokenized[name])
+        predictions = trainer.predict(tokenized[name])
+        import numpy as np
+
+        gold_ids = np.asarray(predictions.label_ids)
+        logits = np.asarray(predictions.predictions)
+        pred_ids = logits.argmax(axis=-1)
+        order = np.argsort(-logits, axis=-1)
+        y_true = [id2label[int(i)] for i in gold_ids]
+        y_pred = [id2label[int(i)] for i in pred_ids]
+        ranked = [[id2label[int(i)] for i in row] for row in order]
+        summary = classification_summary(y_true, y_pred, ranked)
+        summary["trainer_metrics"] = {
+            key: float(value) for key, value in metrics.items() if isinstance(value, (int, float))
+        }
+        return summary
+
+    eval_payload = {
+        "validation": eval_split("validation"),
+        "test": eval_split("test"),
+        "val_is_train_prefix": val_is_train_prefix,
+        "independent_test": bool(test_rows),
+    }
+    (args.output_dir / "bert_eval.json").write_text(
+        json.dumps(eval_payload, indent=2),
+        encoding="utf-8",
+    )
+
     metadata = {
         "base_model": args.base_model,
         "num_labels": len(labels),
         "label_names": labels,
         "label2id": label2id,
         "max_length": args.max_length,
+        "epochs": args.epochs,
+        "batch_size": args.batch_size,
+        "learning_rate": args.learning_rate,
+        "seed": args.seed,
         "train_size": len(train_rows),
         "val_size": len(val_rows),
+        "test_size": len(test_rows),
+        "val_is_train_prefix": val_is_train_prefix,
         "domain": "counseling_trauma_playground",
     }
     (args.output_dir / "training_metadata.json").write_text(
@@ -134,6 +208,13 @@ def main() -> None:
         encoding="utf-8",
     )
     logging.info("Saved BERT model to %s (%s labels)", args.output_dir, len(labels))
+    if eval_payload["test"]:
+        logging.info(
+            "Test accuracy=%.3f macro_f1=%.3f recall@7=%.3f",
+            eval_payload["test"]["accuracy"],
+            eval_payload["test"]["macro_f1"],
+            eval_payload["test"]["recall_at_k"]["recall@7"],
+        )
 
 
 if __name__ == "__main__":

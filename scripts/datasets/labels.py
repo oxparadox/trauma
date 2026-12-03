@@ -213,21 +213,37 @@ def _haystack(*parts: str) -> str:
     return " ".join(p.lower() for p in parts if p)
 
 
+L1_CHECK_ORDER = (
+    "risk",
+    "process",
+    "coping",
+    "reframe",
+    "info",
+    "support",
+    "explore",
+)
+
+
 def infer_l1(user_text: str, gold_response: str) -> str:
+    return infer_l1_with_reason(user_text, gold_response)[0]
+
+
+def infer_l1_with_reason(user_text: str, gold_response: str) -> tuple[str, str]:
+    """Return (strategy, reason). First matching cue in L1_CHECK_ORDER wins."""
     text = _haystack(gold_response, user_text)
     user = user_text.lower()
     if any(
         cue in user
         for cue in ("suicid", "kill myself", "end my life", "self-harm", "want to die")
     ):
-        return "risk"
-    for strategy in ("risk", "process", "coping", "reframe", "info", "support", "explore"):
+        return "risk", "user_risk_cue"
+    for strategy in L1_CHECK_ORDER:
         cues = L1_RESPONSE_CUES[strategy]
         if any(cue in text for cue in cues):
-            return strategy
+            return strategy, f"first_cue:{strategy}"
     if "?" in gold_response:
-        return "explore"
-    return "support"
+        return "explore", "response_question"
+    return "support", "fallback"
 
 
 def infer_l2(user_text: str, gold_response: str, *, domain: str) -> str:
@@ -257,7 +273,7 @@ def label_turn(
     *,
     domain: str,
 ) -> list[str]:
-    l1 = infer_l1(user_text, gold_response)
+    l1, _reason = infer_l1_with_reason(user_text, gold_response)
     l2 = infer_l2(user_text, gold_response, domain=domain)
     if l1 not in L1_STRATEGIES:
         l1 = "support"

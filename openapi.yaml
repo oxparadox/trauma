@@ -112,7 +112,17 @@ components:
           title: Classification Source
           type: string
           nullable: true
-          description: Cascade layer (llm, taxonomy, threshold).
+          description: Cascade layer that produced the intent (llm, reranker, threshold, bert).
+        no_match_reason:
+          title: No Match Reason
+          type: string
+          nullable: true
+          description: Why intent_name is noMatch (bert_unavailable_or_empty, reranker, empty_intent_candidates).
+        response_selection_source:
+          title: Response Selection Source
+          type: string
+          nullable: true
+          description: reranker if the LLM chose a response id; none if chosen_response_id is null. The API does not fill a fallback response.
         taxonomy:
           title: Taxonomy
           nullable: true
@@ -137,6 +147,7 @@ components:
           title: Chosen Response Id
           type: string
           nullable: true
+          description: Response id chosen by the reranker, or null if the model did not select one.
       required:
       - intent_name
       title: ResponseModel
@@ -171,6 +182,9 @@ components:
         score:
           type: number
           nullable: true
+        retrieval_match:
+          type: boolean
+          description: False when the candidate was padded with BM25 score 0 (no lexical overlap).
         therapy_stage:
           type: string
           nullable: true

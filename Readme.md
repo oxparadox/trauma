@@ -84,7 +84,16 @@ python scripts/datasets/build_catalogs.py
 python scripts/datasets/train_bert.py
 ```
 
-Writes `app/data/intents.json`, `glossary.json`, `responses.json`, `lookup.json`, and English DistilBERT weights under `services/bert-classifier/model/`.
+Writes `app/data/intents.json`, `glossary.json`, `responses.json`, `lookup.json`, and English DistilBERT weights under `services/bert-classifier/model/`. Training also writes `bert_eval.json` (accuracy, macro-F1, Recall@k, confusion matrix) on val and, when present, the held-out test split.
+
+```bash
+python scripts/datasets/label_report.py
+python scripts/eval/evaluate_gold.py --bert-model-dir services/bert-classifier/model
+# full cascade / ablations (needs .env with OpenAI + BERT)
+python scripts/eval/evaluate_cascade.py --configs full no_llm no_bm25 no_bert llm_only
+```
+
+`data/eval/gold_turns.jsonl` is a seed set (`annotator=seed`) until reviewed. `chosen_response_id` stays null when the reranker does not pick a reply; the API no longer substitutes the first BM25 hit. Ranked responses include `retrieval_match` (false when BM25 score is 0).
 
 ## Local run
 

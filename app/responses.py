@@ -11,8 +11,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from app.config import config
-
 logger = logging.getLogger(__name__)
 
 _TOKEN = re.compile(r"[a-z0-9']+")
@@ -126,7 +124,11 @@ def load_response_index(
     global _index
     if _index is not None:
         return _index
-    path = Path(responses_path or config.RESPONSES_JSON_PATH)
+    if responses_path is None:
+        from app.config import config
+
+        responses_path = config.RESPONSES_JSON_PATH
+    path = Path(responses_path)
     if not path.exists():
         logger.warning("Response index not found: %s", path)
         _index = ResponseIndex([])

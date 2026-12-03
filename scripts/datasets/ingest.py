@@ -9,6 +9,7 @@ import logging
 import re
 import sys
 from pathlib import Path
+from datetime import datetime, timezone
 from typing import Any, Iterable, Iterator, Optional
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -67,6 +68,34 @@ COUNSELCHAT_CSV = (
 )
 
 
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _hub_revision(repo_id: str) -> Optional[str]:
+    try:
+        from huggingface_hub import dataset_info
+
+        info = dataset_info(repo_id)
+        return getattr(info, "sha", None)
+    except Exception:
+        return None
+
+
+def _empty_source_meta(dataset_id: str) -> dict[str, Any]:
+    return {
+        "dataset_id": dataset_id,
+        "revision": None,
+        "fallback": False,
+        "loader": None,
+        "row_count": 0,
+        "synthetic_rows": 0,
+        "placeholder_rows": 0,
+        "source_sha256": None,
+        "error": None,
+    }
+
+
 def _rows_from_pairs(pairs: Iterable[tuple[str, str]], *, extra_source: str) -> list[DialogueTurn]:
     rows: list[DialogueTurn] = []
     seen: set[str] = set()
@@ -100,10 +129,11 @@ def _rows_from_pairs(pairs: Iterable[tuple[str, str]], *, extra_source: str) -> 
     return rows
 
 
-def ingest_amod() -> list[DialogueTurn]:
+def ingest_amod() -> tuple[list[DialogueTurn], dict[str, Any]]:
     """Amod Q/A pairs. Hub copy is RAIL-D gated; fall back to CounselChat CSV."""
     import os
 
+    meta = _empty_source_meta(AMOD_REPO)
     try:
         if not (os.getenv("HF_TOKEN") or os.getenv("HUGGING_FACE_HUB_TOKEN")):
             raise RuntimeError("no HF_TOKEN for gated Amod dataset")
@@ -120,9 +150,20 @@ def ingest_amod() -> list[DialogueTurn]:
         rows = _rows_from_pairs(pairs, extra_source="huggingface:Amod")
         if rows:
             logger.info("Amod turns from Hub: %s", len(rows))
-            return rows
+            meta.update(
+                {
+                    "revision": _hub_revision(AMOD_REPO),
+                    "fallback": False,
+                    "loader": "huggingface:Amod/mental_health_counseling_conversations",
+                    "row_count": len(rows),
+                    "synthetic_rows": 0,
+                    "placeholder_rows": 0,
+                }
+            )
+            return rows, meta
     except Exception as exc:
         logger.warning("Amod Hub download failed (%s); using CounselChat CSV", exc)
+        meta["error"] = str(exc)
 
     import csv
     from urllib.request import urlopen
@@ -141,7 +182,19 @@ def ingest_amod() -> list[DialogueTurn]:
     logger.info("Counseling turns from CounselChat CSV: %s", len(rows))
     if not rows:
         raise RuntimeError("Failed to load Amod or CounselChat counseling pairs")
-    return rows
+    meta.update(
+        {
+            "dataset_id": "nbertagnolli/counsel-chat",
+            "revision": "master/data/20200325_counsel_chat.csv",
+            "fallback": True,
+            "loader": "github:nbertagnolli/counsel-chat",
+            "row_count": len(rows),
+            "synthetic_rows": 0,
+            "placeholder_rows": 0,
+            "source_sha256": _sha256_text(raw),
+        }
+    )
+    return rows, meta
 
 
 def _snapshot(repo_id: str, dest: Path) -> Path:
@@ -318,7 +371,7 @@ def run(raw_dir: Path, out_dir: Path) -> dict[str, int]:
     raw_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    amod = ingest_amod()
+    amod, amod_meta = ingest_amod()
     from scripts.datasets.synthetic_trauma import generate_tide_like, generate_tvt_like
     import os
 
@@ -338,35 +391,90 @@ def run(raw_dir: Path, out_dir: Path) -> dict[str, int]:
             raise RuntimeError(f"{source} snapshot produced no turns")
         return rows
 
-    try:
-        tide = load_json_source(TIDE_REPO, raw_dir / "tide", "tide")
-    except Exception as exc:
-        logger.warning("TIDE Hub download failed (%s); using schema-compatible templates", exc)
-        tide = generate_tide_like()
+    def json_source_or_fallback(
+        repo_id: str,
+        dest: Path,
+        source: str,
+        fallback_fn,
+    ) -> tuple[list[DialogueTurn], dict[str, Any]]:
+        meta = _empty_source_meta(repo_id)
+        try:
+            rows = load_json_source(repo_id, dest, source)
+            meta.update(
+                {
+                    "revision": _hub_revision(repo_id),
+                    "fallback": False,
+                    "loader": f"huggingface:{repo_id}",
+                    "row_count": len(rows),
+                    "synthetic_rows": sum(1 for row in rows if row.synthetic),
+                    "placeholder_rows": sum(
+                        1 for row in rows if row.extra.get("placeholder")
+                    ),
+                }
+            )
+            return rows, meta
+        except Exception as exc:
+            logger.warning(
+                "%s Hub download failed (%s); using schema-compatible templates",
+                source.upper(),
+                exc,
+            )
+            rows = fallback_fn()
+            meta.update(
+                {
+                    "fallback": True,
+                    "loader": f"synthetic_trauma.generate_{source}_like",
+                    "row_count": len(rows),
+                    "synthetic_rows": len(rows),
+                    "placeholder_rows": sum(
+                        1 for row in rows if row.extra.get("placeholder")
+                    ),
+                    "error": str(exc),
+                }
+            )
+            return rows, meta
 
-    try:
-        tvt = load_json_source(TVT_REPO, raw_dir / "tvt", "tvt")
-    except Exception as exc:
-        logger.warning("TVT Hub download failed (%s); using PE-stage templates", exc)
-        tvt = generate_tvt_like()
+    tide, tide_meta = json_source_or_fallback(
+        TIDE_REPO, raw_dir / "tide", "tide", generate_tide_like
+    )
+    tvt, tvt_meta = json_source_or_fallback(
+        TVT_REPO, raw_dir / "tvt", "tvt", generate_tvt_like
+    )
 
     all_rows = amod + tide + tvt
-    stats: dict[str, int] = {"total": len(all_rows)}
     by_split: dict[str, list[DialogueTurn]] = {"train": [], "val": [], "test": []}
+    counts: dict[str, int] = {"total": len(all_rows)}
     for row in all_rows:
         by_split[row.split].append(row)
-        stats[f"source_{row.source}"] = stats.get(f"source_{row.source}", 0) + 1
+        counts[f"source_{row.source}"] = counts.get(f"source_{row.source}", 0) + 1
 
+    split_counts: dict[str, int] = {}
     for split, rows in by_split.items():
         path = out_dir / f"{split}.jsonl"
-        stats[f"split_{split}"] = _write_jsonl(path, rows)
-        logger.info("Wrote %s (%s rows)", path, stats[f"split_{split}"])
+        split_counts[split] = _write_jsonl(path, rows)
+        counts[f"split_{split}"] = split_counts[split]
+        logger.info("Wrote %s (%s rows)", path, split_counts[split])
 
+    stats: dict[str, Any] = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "total": len(all_rows),
+        "synthetic_rows": sum(1 for row in all_rows if row.synthetic),
+        "placeholder_rows": sum(
+            1 for row in all_rows if row.extra.get("placeholder")
+        ),
+        "splits": split_counts,
+        "counts": counts,
+        "sources": {
+            "amod": amod_meta,
+            "tide": tide_meta,
+            "tvt": tvt_meta,
+        },
+    }
     (out_dir / "ingest_stats.json").write_text(
         json.dumps(stats, indent=2),
         encoding="utf-8",
     )
-    return stats
+    return counts
 
 
 def main() -> None:

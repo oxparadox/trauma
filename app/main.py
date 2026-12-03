@@ -89,6 +89,8 @@ async def classify(request: RequestModel):
             core_query=classify_result.core_query,
             selection_score=classify_result.selection_score,
             classification_source=classify_result.classification_source,
+            no_match_reason=classify_result.no_match_reason,
+            response_selection_source=classify_result.response_selection_source,
             taxonomy=classify_result.taxonomy,
             articles=classify_result.articles,
             ranked_responses=classify_result.ranked_responses,

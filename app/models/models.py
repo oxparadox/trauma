@@ -46,6 +46,7 @@ class RankedResponseModel(BaseModel):
     intent_name: str
     domain: str
     score: Optional[float] = None
+    retrieval_match: bool = True
     therapy_stage: Optional[str] = None
 
 
@@ -56,6 +57,8 @@ class ResponseModel(BaseModel):
     core_query: Optional[str] = None
     selection_score: Optional[float] = None
     classification_source: Optional[str] = None
+    no_match_reason: Optional[str] = None
+    response_selection_source: Optional[str] = None
     taxonomy: Optional[TaxonomyInfo] = None
     articles: Optional[List[ArticleInfoModel]] = None
     ranked_responses: Optional[List[RankedResponseModel]] = None
