@@ -8,11 +8,14 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import sys
 from pathlib import Path
 
-from scripts.datasets.metrics import classification_summary
-
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.datasets.metrics import classification_summary
 
 
 def load_examples(path: Path) -> list[dict]:
@@ -75,6 +78,8 @@ def main() -> None:
     label2id = {name: index for index, name in enumerate(labels)}
     id2label = {index: name for name, index in label2id.items()}
     tokenizer = AutoTokenizer.from_pretrained(args.base_model)
+    # Preserve the current user message at the end of long serialized histories.
+    tokenizer.truncation_side = "left"
 
     def make_dataset(items: list[dict]) -> Dataset:
         payload = {
